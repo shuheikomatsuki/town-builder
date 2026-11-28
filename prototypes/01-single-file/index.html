@@ -1,0 +1,584 @@
+<title>まちづくり試作 01</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap">
+<style>
+/* 一画面のゲーム。キャンバスを全面に敷き、HUD は四隅に小さく置く。見た目は「仮」なので単一テーマで固定 */
+:root {
+  --sky: #bfe3f2;
+  --ink: #1f2a33;
+  --panel: rgba(255, 252, 244, 0.88);
+  --line: #d9cfb8;
+  --accent: #e2572b;
+  --good: #2f8f4e;
+  --font-ui: "Zen Maru Gothic", "Hiragino Maru Gothic ProN", "Hiragino Sans", system-ui, sans-serif;
+  color-scheme: light;
+}
+html, body { height: 100%; margin: 0; overflow: hidden; background: var(--sky); color: var(--ink); font-family: var(--font-ui); }
+canvas { display: block; }
+[hidden] { display: none !important; }
+.hud {
+  position: fixed; z-index: 2; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; padding: 10px 14px; font-size: 14px; line-height: 1.5;
+  box-shadow: 0 2px 10px rgba(31, 42, 51, 0.12);
+}
+#stats {
+  top: calc(12px + env(safe-area-inset-top, 0px)); left: calc(12px + env(safe-area-inset-left, 0px));
+  display: grid; grid-template-columns: auto auto; column-gap: 14px; font-variant-numeric: tabular-nums;
+}
+#stats dt { font-weight: 500; opacity: 0.7; }
+#stats dd { margin: 0; font-weight: 700; text-align: right; }
+#help {
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px)); left: calc(12px + env(safe-area-inset-left, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px)); max-width: 720px; font-size: 13px;
+}
+#help kbd {
+  display: inline-block; min-width: 1.4em; text-align: center; padding: 0 5px; margin-right: 2px;
+  border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: #fff; font-family: inherit; font-weight: 700;
+}
+#help span { white-space: nowrap; margin-right: 12px; }
+#mode {
+  top: calc(12px + env(safe-area-inset-top, 0px)); right: calc(12px + env(safe-area-inset-right, 0px));
+  font-weight: 900; font-size: 15px;
+}
+#mode.build { background: var(--accent); color: #fff; border-color: var(--accent); }
+#toast {
+  position: fixed; z-index: 3; left: 50%; top: 22%; transform: translateX(-50%);
+  font-size: clamp(22px, 5vw, 40px); font-weight: 900; color: #fff; letter-spacing: 0.04em;
+  text-shadow: 0 3px 0 var(--ink), 0 0 12px rgba(0,0,0,0.3); pointer-events: none; text-align: center;
+  transition: opacity 0.3s; opacity: 0; white-space: nowrap;
+}
+#toast.show { opacity: 1; }
+#start {
+  position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; background: rgba(31, 42, 51, 0.45);
+  cursor: pointer; padding: 16px;
+}
+#start div {
+  background: var(--panel); border-radius: 14px; padding: 24px 28px; max-width: 440px; text-align: center;
+  border: 1px solid var(--line);
+}
+#start h1 { margin: 0 0 8px; font-size: 26px; font-weight: 900; text-wrap: balance; }
+#start p { margin: 0 0 14px; line-height: 1.7; }
+#start b { color: var(--accent); }
+#err { position: fixed; inset: auto 12px 50% 12px; z-index: 6; color: var(--accent); font-weight: 700; text-align: center; }
+</style>
+
+<div id="start" role="button" tabindex="0" aria-label="クリックしてスタート">
+  <div>
+    <h1>まちづくり試作 01</h1>
+    <p>家と道路と線路だけの小さな街。<br>自転車と車で走り回って、ついでに家も建ててみる試作です。</p>
+    <p><b>クリックしてスタート</b></p>
+  </div>
+</div>
+
+<dl id="stats" class="hud">
+  <dt>乗り物</dt><dd id="s-veh">自転車</dd>
+  <dt>速度</dt><dd id="s-spd">0 km/h</dd>
+  <dt>お金</dt><dd id="s-money">1,000 円</dd>
+  <dt>住人</dt><dd id="s-pop">0 人</dd>
+</dl>
+<div id="mode" class="hud">走るモード</div>
+<div id="help" class="hud">
+  <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 矢印 移動</span>
+  <span><kbd>Space</kbd> ドリフト（車）</span>
+  <span><kbd>1</kbd> 自転車 <kbd>2</kbd> 車</span>
+  <span><kbd>C</kbd> カメラ切替</span>
+  <span><kbd>B</kbd> 建てるモード（クリックで家 200円）</span>
+  <span><kbd>R</kbd> 道路に戻る</span>
+</div>
+<div id="toast"></div>
+<div id="err" hidden></div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+// ---------- 基本設定（数値をいじって遊び心地を試す場所） ----------
+const TUNING = {
+  bike: { maxSpeed: 11, accel: 7, brake: 14, turn: 2.6, grip: 10, grassSlow: 0.65, radius: 0.7, cam: { dist: 6, height: 2.8 } },
+  car:  { maxSpeed: 28, accel: 13, brake: 24, turn: 1.9, grip: 7,  grassSlow: 0.45, radius: 1.3, cam: { dist: 10, height: 4.2 } },
+  driftGrip: 1.2,
+  houseCost: 200,
+  rentPerHouse: 3,      // 1秒あたり
+  residentsPerHouse: 4,
+  trainSpeed: 15,
+};
+
+// ---------- レンダラ・シーン ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#bfe3f2');
+scene.fog = new THREE.Fog('#bfe3f2', 90, 220);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 500);
+
+scene.add(new THREE.HemisphereLight('#e8f4ff', '#6b8f4a', 0.9));
+const sun = new THREE.DirectionalLight('#fff3dd', 1.6);
+sun.position.set(40, 60, 25);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 200 });
+scene.add(sun, sun.target);
+
+const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra });
+
+// ---------- 地面 ----------
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), mat('#8cc265'));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ---------- 道路（軸に平行な長方形の集まり） ----------
+const ROAD_W = 8;
+const roads = [
+  { x: 0,   z: 0,   w: 170, d: ROAD_W },
+  { x: 0,   z: 0,   w: ROAD_W, d: 170 },
+  { x: 0,   z: 38,  w: 120, d: ROAD_W },
+  { x: -40, z: -10, w: ROAD_W, d: 104 },
+  { x: 36,  z: -34, w: 80, d: ROAD_W },
+];
+const roadMat = mat('#4b5058', { roughness: 0.95 });
+const dashMat = mat('#f3efe3');
+roads.forEach((r, i) => {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(r.w, r.d), roadMat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(r.x, 0.02 + i * 0.002, r.z);
+  m.receiveShadow = true;
+  scene.add(m);
+  // 中央の白い破線
+  const horizontal = r.w > r.d;
+  const len = horizontal ? r.w : r.d;
+  const count = Math.floor(len / 6);
+  const dashes = new THREE.InstancedMesh(new THREE.BoxGeometry(horizontal ? 2.4 : 0.25, 0.02, horizontal ? 0.25 : 2.4), dashMat, count);
+  const o = new THREE.Object3D();
+  for (let k = 0; k < count; k++) {
+    const t = -len / 2 + 3 + k * 6;
+    o.position.set(horizontal ? r.x + t : r.x, 0.035 + i * 0.002, horizontal ? r.z : r.z + t);
+    o.updateMatrix();
+    dashes.setMatrixAt(k, o.matrix);
+  }
+  scene.add(dashes);
+});
+const onRoad = (x, z, pad = 0) => roads.some(r => Math.abs(x - r.x) <= r.w / 2 + pad && Math.abs(z - r.z) <= r.d / 2 + pad);
+
+// ---------- 線路（角の丸い長方形のループ） ----------
+function roundedRectPath(hw, hd, rad, step = 2) {
+  const pts = [];
+  const corners = [
+    [hw - rad, hd - rad, 0], [-hw + rad, hd - rad, Math.PI / 2],
+    [-hw + rad, -hd + rad, Math.PI], [hw - rad, -hd + rad, Math.PI * 1.5],
+  ];
+  corners.forEach(([cx, cz, a0], i) => {
+    for (let a = 0; a < Math.PI / 2; a += step / rad) pts.push(new THREE.Vector3(cx + rad * Math.cos(a0 + a), 0, cz + rad * Math.sin(a0 + a)));
+    const [nx, nz, na] = corners[(i + 1) % 4];
+    const ex = cx + rad * Math.cos(a0 + Math.PI / 2), ez = cz + rad * Math.sin(a0 + Math.PI / 2);
+    const sx = nx + rad * Math.cos(na), sz = nz + rad * Math.sin(na);
+    const segLen = Math.hypot(sx - ex, sz - ez);
+    for (let s = 0; s < segLen; s += step) pts.push(new THREE.Vector3(ex + (sx - ex) * s / segLen, 0, ez + (sz - ez) * s / segLen));
+  });
+  return new THREE.CatmullRomCurve3(pts, true, 'centripetal');
+}
+const rail = roundedRectPath(72, 62, 20);
+const railLen = rail.getLength();
+const railPts = rail.getSpacedPoints(Math.floor(railLen / 1.3));
+{
+  const n = railPts.length - 1;
+  const ties = new THREE.InstancedMesh(new THREE.BoxGeometry(3.2, 0.18, 0.5), mat('#7a5a3c'), n);
+  const bars = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.16, 1), mat('#9aa3ad', { metalness: 0.6, roughness: 0.4 }), n * 2);
+  const bed = new THREE.InstancedMesh(new THREE.BoxGeometry(4.2, 0.08, 1), mat('#a59c8c'), n);
+  const o = new THREE.Object3D();
+  for (let i = 0; i < n; i++) {
+    const a = railPts[i], b = railPts[i + 1];
+    const dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz);
+    const yaw = Math.atan2(dx, dz);
+    o.rotation.set(0, yaw, 0); o.scale.set(1, 1, 1);
+    o.position.set((a.x + b.x) / 2, 0.06, (a.z + b.z) / 2); o.scale.set(1, 1, L + 0.05); o.updateMatrix(); bed.setMatrixAt(i, o.matrix);
+    o.scale.set(1, 1, 1); o.position.y = 0.14; o.updateMatrix(); ties.setMatrixAt(i, o.matrix);
+    const nx = dz / L, nz = -dx / L;
+    for (const side of [-0.75, 0.75]) {
+      o.position.set((a.x + b.x) / 2 + nx * side, 0.3, (a.z + b.z) / 2 + nz * side);
+      o.scale.set(1, 1, L + 0.02); o.updateMatrix(); bars.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), o.matrix);
+    }
+  }
+  [bed, ties, bars].forEach(m => { m.receiveShadow = true; scene.add(m); });
+}
+const nearRail = (x, z, d) => railPts.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < d * d);
+
+// ---------- 電車 ----------
+const train = [];
+{
+  const colors = ['#e2572b', '#f2efe6', '#f2efe6'];
+  colors.forEach((c, i) => {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.6, 8), mat(c));
+    body.position.y = 1.9; body.castShadow = true; g.add(body);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.4, 8.02), mat(i === 0 ? '#1f2a33' : '#e2572b'));
+    stripe.position.y = 1.4; g.add(stripe);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(2.86, 0.8, 6.6), mat('#2b3d4f', { roughness: 0.2, metalness: 0.3 }));
+    win.position.y = 2.5; g.add(win);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.3, 7.6), mat('#9aa3ad'));
+    roof.position.y = 3.35; g.add(roof);
+    scene.add(g); train.push(g);
+  });
+}
+let trainU = 0.1;
+
+// ---------- 家 ----------
+const houses = [];
+const HOUSE_COLORS = ['#f2e6c9', '#f4c7a1', '#d9e7f2', '#f7d9de', '#e3eccf', '#fff6e0'];
+const ROOF_COLORS = ['#b8432f', '#3d5a80', '#5c6b3a', '#7b4a3a', '#2f4858'];
+const roofGeo = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4); roofGeo.rotateY(Math.PI / 4); roofGeo.translate(0, 0.5, 0);
+function houseFits(x, z, hw, hd) {
+  if (Math.abs(x) > 95 || Math.abs(z) > 95) return false;
+  for (const r of roads) if (Math.abs(x - r.x) < r.w / 2 + hw + 1 && Math.abs(z - r.z) < r.d / 2 + hd + 1) return false;
+  for (const h of houses) if (Math.abs(x - h.x) < h.hw + hw + 1 && Math.abs(z - h.z) < h.hd + hd + 1) return false;
+  if (nearRail(x, z, Math.max(hw, hd) + 3.5)) return false;
+  return true;
+}
+function addHouse(x, z, w, d, facing = 0, rnd = Math.random) {
+  const g = new THREE.Group();
+  const h = 3.2 + rnd() * 1.6;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(HOUSE_COLORS[Math.floor(rnd() * HOUSE_COLORS.length)]));
+  body.position.y = h / 2; body.castShadow = body.receiveShadow = true; g.add(body);
+  const roof = new THREE.Mesh(roofGeo, mat(ROOF_COLORS[Math.floor(rnd() * ROOF_COLORS.length)]));
+  roof.position.y = h; roof.scale.set(w * 1.15, 2 + rnd(), d * 1.15); roof.castShadow = true; g.add(roof);
+  // 扉は facing の方向（0:+z 1:+x 2:-z 3:-x）
+  const door = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2, 0.1), mat('#5b3b26'));
+  const fx = [0, 1, 0, -1][facing], fz = [1, 0, -1, 0][facing];
+  door.position.set(fx * (w / 2 + 0.03), 1, fz * (d / 2 + 0.03));
+  door.rotation.y = facing % 2 ? Math.PI / 2 : 0; g.add(door);
+  g.position.set(x, 0, z);
+  scene.add(g);
+  houses.push({ x, z, hw: w / 2, hd: d / 2, mesh: g });
+}
+// 道路沿いに最初の家を並べる（種つき乱数で毎回同じ街）
+function seeded(seed) { return () => (seed = (seed * 16807) % 2147483647) / 2147483647; }
+{
+  const rnd = seeded(7);
+  for (const r of roads) {
+    const horizontal = r.w > r.d, len = horizontal ? r.w : r.d;
+    for (let t = -len / 2 + 6; t < len / 2 - 6; t += 11) {
+      for (const side of [-1, 1]) {
+        if (rnd() < 0.55) continue;
+        const w = 6 + Math.round(rnd() * 2), d = 6 + Math.round(rnd() * 2);
+        const off = ROAD_W / 2 + 2 + (horizontal ? d : w) / 2;
+        const x = horizontal ? r.x + t : r.x + side * off;
+        const z = horizontal ? r.z + side * off : r.z + t;
+        const facing = horizontal ? (side > 0 ? 2 : 0) : (side > 0 ? 3 : 1);
+        if (houseFits(x, z, w / 2, d / 2)) addHouse(x, z, w, d, facing, rnd);
+      }
+    }
+  }
+}
+
+// ---------- 木 ----------
+{
+  const rnd = seeded(42);
+  const trunkGeo = new THREE.CylinderGeometry(0.25, 0.35, 2, 6);
+  const leafGeo = new THREE.IcosahedronGeometry(1.6, 0);
+  const trunkMat = mat('#7a5a3c'), leafMats = [mat('#4f8a3c'), mat('#3f7a3a'), mat('#6a9c3e')];
+  let placed = 0;
+  for (let tries = 0; tries < 600 && placed < 90; tries++) {
+    const x = (rnd() - 0.5) * 220, z = (rnd() - 0.5) * 220;
+    if (onRoad(x, z, 2.5) || nearRail(x, z, 4) || !houseFits(x, z, 1, 1)) continue;
+    const g = new THREE.Group();
+    const trunk = new THREE.Mesh(trunkGeo, trunkMat); trunk.position.y = 1; trunk.castShadow = true;
+    const leaf = new THREE.Mesh(leafGeo, leafMats[placed % 3]); leaf.position.y = 3; leaf.castShadow = true;
+    const s = 0.8 + rnd() * 0.7; g.scale.setScalar(s); g.add(trunk, leaf);
+    g.position.set(x, 0, z); scene.add(g);
+    houses.push({ x, z, hw: 0.4, hd: 0.4, tree: true }); // 木にもぶつかる
+    placed++;
+  }
+}
+
+// ---------- プレイヤーの乗り物 ----------
+const player = new THREE.Group();
+scene.add(player);
+const wheelGeo = new THREE.CylinderGeometry(1, 1, 1, 16); wheelGeo.rotateZ(Math.PI / 2);
+const tireMat = mat('#22262b');
+
+const bike = new THREE.Group();
+{
+  const lean = new THREE.Group(); bike.add(lean); bike.userData.lean = lean;
+  const wheels = [];
+  for (const z of [0.55, -0.55]) {
+    const w = new THREE.Mesh(wheelGeo, tireMat); w.scale.set(0.08, 0.36, 0.36); w.position.set(0, 0.36, z); w.castShadow = true;
+    lean.add(w); wheels.push(w);
+  }
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 1.1), mat('#2a9d8f')); frame.position.set(0, 0.62, 0); lean.add(frame);
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.5, 4, 8), mat('#f4a259')); body.position.set(0, 1.25, -0.1); body.rotation.x = 0.35; body.castShadow = true; lean.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), mat('#f1d3b3')); head.position.set(0, 1.72, 0.08); head.castShadow = true; lean.add(head);
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat('#e2572b')); helmet.position.copy(head.position); helmet.position.y += 0.03; lean.add(helmet);
+  bike.userData.wheels = wheels;
+}
+const car = new THREE.Group();
+{
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.7, 4), mat('#3d7dd8', { roughness: 0.45, metalness: 0.2 })); body.position.y = 0.75; body.castShadow = true; car.add(body);
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.6, 2), mat('#d8e6f2', { roughness: 0.2 })); cabin.position.set(0, 1.4, -0.2); cabin.castShadow = true; car.add(cabin);
+  const lights = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.18, 0.05), mat('#fff6c4', { emissive: '#fff2a0', emissiveIntensity: 0.6 })); lights.position.set(0, 0.8, 2.02); car.add(lights);
+  const wheels = [];
+  for (const [x, z] of [[0.95, 1.3], [-0.95, 1.3], [0.95, -1.3], [-0.95, -1.3]]) {
+    const w = new THREE.Mesh(wheelGeo, tireMat); w.scale.set(0.3, 0.4, 0.4); w.position.set(x, 0.4, z); w.castShadow = true; car.add(w); wheels.push(w);
+  }
+  car.userData.wheels = wheels;
+}
+player.add(bike, car);
+
+const state = {
+  vehicle: 'bike', mode: 'drive', cam: 'chase',
+  pos: new THREE.Vector3(2, 0, 6), vel: new THREE.Vector3(), heading: 0,
+  y: 0, vy: 0, spin: 0, steerVis: 0,
+  money: 1000, buildTarget: new THREE.Vector3(),
+};
+function setVehicle(v) {
+  state.vehicle = v;
+  bike.visible = v === 'bike'; car.visible = v === 'car';
+  document.getElementById('s-veh').textContent = v === 'bike' ? '自転車' : '車';
+}
+setVehicle('bike');
+
+// ---------- 入力 ----------
+const keys = new Set();
+addEventListener('keydown', e => {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  if (e.repeat) return;
+  keys.add(e.code);
+  if (e.code === 'Digit1') { setVehicle('bike'); toast('自転車'); }
+  if (e.code === 'Digit2') { setVehicle('car'); toast('車'); }
+  if (e.code === 'KeyC') state.cam = state.cam === 'chase' ? 'top' : 'chase';
+  if (e.code === 'KeyB') toggleBuild();
+  if (e.code === 'KeyR') resetToRoad();
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+const down = (...codes) => codes.some(c => keys.has(c));
+
+function resetToRoad() {
+  state.pos.set(2, 0, 6); state.vel.set(0, 0, 0); state.heading = 0; state.y = 0; state.vy = 0; state.spin = 0;
+}
+
+// ---------- 演出 ----------
+const toastEl = document.getElementById('toast');
+let toastTimer;
+function toast(msg, ms = 1400) {
+  toastEl.textContent = msg; toastEl.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
+}
+
+// ---------- 建てるモード ----------
+const ghost = new THREE.Mesh(new THREE.BoxGeometry(7, 4, 7), new THREE.MeshBasicMaterial({ color: '#2f8f4e', transparent: true, opacity: 0.45 }));
+ghost.position.y = 2; ghost.visible = false; scene.add(ghost);
+const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2();
+let ghostOk = false;
+function toggleBuild() {
+  state.mode = state.mode === 'build' ? 'drive' : 'build';
+  const el = document.getElementById('mode');
+  el.textContent = state.mode === 'build' ? '建てるモード（B で戻る）' : '走るモード';
+  el.classList.toggle('build', state.mode === 'build');
+  ghost.visible = state.mode === 'build';
+  if (state.mode === 'build') state.buildTarget.copy(state.pos);
+}
+renderer.domElement.addEventListener('pointermove', e => {
+  if (state.mode !== 'build') return;
+  mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(mouse, camera);
+  const hit = raycaster.intersectObject(ground)[0];
+  if (!hit) return;
+  ghost.position.x = Math.round(hit.point.x / 2) * 2;
+  ghost.position.z = Math.round(hit.point.z / 2) * 2;
+  ghostOk = houseFits(ghost.position.x, ghost.position.z, 3.5, 3.5) && state.money >= TUNING.houseCost;
+  ghost.material.color.set(ghostOk ? '#2f8f4e' : '#e2572b');
+});
+renderer.domElement.addEventListener('click', () => {
+  if (state.mode !== 'build') return;
+  if (state.money < TUNING.houseCost) return toast('お金が足りない');
+  if (!ghostOk) return toast('ここには建てられない');
+  // 一番近い道路のほうに扉を向ける
+  const { x, z } = ghost.position;
+  let best = 0, bestD = Infinity;
+  [[0, 1], [1, 0], [0, -1], [-1, 0]].forEach(([fx, fz], i) => {
+    for (let s = 4; s < 30; s += 2) if (onRoad(x + fx * s, z + fz * s)) { if (s < bestD) { bestD = s; best = i; } break; }
+  });
+  addHouse(x, z, 7, 7, best);
+  state.money -= TUNING.houseCost;
+  ghostOk = false; ghost.material.color.set('#e2572b');
+  toast(`家が建った！ 住人 +${TUNING.residentsPerHouse}`);
+});
+
+// ---------- 物理（ゆるいアーケード挙動） ----------
+const fwd = new THREE.Vector3(), right = new THREE.Vector3();
+let bumpCooldown = 0, trainCooldown = 0;
+function updateDrive(dt) {
+  const T = TUNING[state.vehicle];
+  fwd.set(Math.sin(state.heading), 0, Math.cos(state.heading));
+  right.set(fwd.z, 0, -fwd.x);
+  let vf = state.vel.dot(fwd), vr = state.vel.dot(right);
+  const airborne = state.y > 0.01;
+  const grass = !onRoad(state.pos.x, state.pos.z);
+  const maxSpeed = T.maxSpeed * (grass ? T.grassSlow : 1);
+
+  if (!airborne) {
+    const throttle = down('KeyW', 'ArrowUp') ? 1 : 0;
+    const brake = down('KeyS', 'ArrowDown') ? 1 : 0;
+    const steer = (down('KeyA', 'ArrowLeft') ? 1 : 0) - (down('KeyD', 'ArrowRight') ? 1 : 0);
+    if (throttle) vf += T.accel * dt;
+    if (brake) vf -= (vf > 0.5 ? T.brake : T.accel * 0.6) * dt;
+    if (!throttle && !brake) vf *= Math.exp(-0.6 * dt);
+    if (vf > maxSpeed) vf += (maxSpeed - vf) * Math.min(1, 3 * dt);
+    vf = Math.max(vf, -maxSpeed * 0.35);
+    // 速度に応じて曲がる。止まっていると曲がれない
+    const turnScale = THREE.MathUtils.clamp(vf / 5, -1, 1) * (1 - Math.min(Math.abs(vf) / (T.maxSpeed * 2.2), 0.4));
+    state.heading += steer * T.turn * turnScale * dt;
+    const drifting = state.vehicle === 'car' && down('Space');
+    vr *= Math.exp(-(drifting ? TUNING.driftGrip : T.grip) * dt);
+    if (drifting) state.heading += steer * 0.9 * dt * Math.sign(vf);
+    state.steerVis += (steer * Math.min(Math.abs(vf) / 8, 1) - state.steerVis) * Math.min(1, 8 * dt);
+    fwd.set(Math.sin(state.heading), 0, Math.cos(state.heading));
+    right.set(fwd.z, 0, -fwd.x);
+    state.vel.copy(fwd).multiplyScalar(vf).addScaledVector(right, vr);
+  } else {
+    state.vy -= 30 * dt;
+  }
+  state.pos.addScaledVector(state.vel, dt);
+  state.y = Math.max(0, state.y + state.vy * dt);
+  if (state.y === 0 && state.vy < 0) {
+    if (state.vy < -10) toast('着地！', 900);
+    state.vy = 0; state.spin = 0;
+  }
+
+  // 家と木にぶつかる
+  const r = T.radius;
+  for (const h of houses) {
+    const cx = THREE.MathUtils.clamp(state.pos.x, h.x - h.hw, h.x + h.hw);
+    const cz = THREE.MathUtils.clamp(state.pos.z, h.z - h.hd, h.z + h.hd);
+    let dx = state.pos.x - cx, dz = state.pos.z - cz;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= r * r || state.y > 5) continue;
+    let d = Math.sqrt(d2);
+    if (d < 1e-4) { dx = state.pos.x - h.x; dz = state.pos.z - h.z; d = Math.hypot(dx, dz) || 1; }
+    const nx = dx / d, nz = dz / d;
+    state.pos.x = cx + nx * r; state.pos.z = cz + nz * r;
+    const into = state.vel.x * nx + state.vel.z * nz;
+    if (into < 0) {
+      state.vel.x -= nx * into * 1.4; state.vel.z -= nz * into * 1.4;
+      if (-into > 7 && bumpCooldown <= 0) { toast(h.tree ? 'ゴン！ 木にぶつかった' : 'ドーン！ 家にぶつかった'); bumpCooldown = 1; }
+    }
+  }
+  state.pos.x = THREE.MathUtils.clamp(state.pos.x, -110, 110);
+  state.pos.z = THREE.MathUtils.clamp(state.pos.z, -110, 110);
+
+  // 電車にはねられる
+  for (const c of train) {
+    if (trainCooldown > 0 || state.y > 1) break;
+    const dx = state.pos.x - c.position.x, dz = state.pos.z - c.position.z;
+    if (dx * dx + dz * dz < 9) {
+      const len = Math.hypot(dx, dz) || 1;
+      state.vel.set(dx / len * 14, 0, dz / len * 14);
+      state.vy = 18; state.spin = 9; trainCooldown = 2;
+      toast('電車にはねられた！');
+    }
+  }
+  bumpCooldown -= dt; trainCooldown -= dt;
+
+  // 見た目に反映
+  player.position.set(state.pos.x, state.y, state.pos.z);
+  player.rotation.set(0, state.heading, 0);
+  if (state.spin) { player.rotation.x += performance.now() * 0.001 * state.spin % (Math.PI * 2); }
+  const model = state.vehicle === 'bike' ? bike : car;
+  const roll = state.vehicle === 'bike' ? 0.45 : -0.05;
+  (model.userData.lean || model).rotation.z = -state.steerVis * roll;
+  const wheelR = state.vehicle === 'bike' ? 0.36 : 0.4;
+  for (const w of model.userData.wheels) w.rotation.x += (vf / wheelR) * dt;
+
+  return vf;
+}
+
+// ---------- 電車の運行 ----------
+const tmpP = new THREE.Vector3(), tmpT = new THREE.Vector3();
+function updateTrain(dt) {
+  trainU = (trainU + TUNING.trainSpeed * dt / railLen) % 1;
+  train.forEach((c, i) => {
+    const u = ((trainU - i * 8.6 / railLen) % 1 + 1) % 1;
+    rail.getPointAt(u, tmpP); rail.getTangentAt(u, tmpT);
+    c.position.copy(tmpP);
+    c.rotation.y = Math.atan2(tmpT.x, tmpT.z);
+  });
+}
+
+// ---------- カメラ ----------
+const camPos = new THREE.Vector3(0, 20, -20), camLook = new THREE.Vector3();
+function updateCamera(dt) {
+  const want = new THREE.Vector3(), look = new THREE.Vector3();
+  if (state.mode === 'build') {
+    const sp = 45 * dt;
+    if (down('KeyW', 'ArrowUp')) state.buildTarget.z += sp;
+    if (down('KeyS', 'ArrowDown')) state.buildTarget.z -= sp;
+    if (down('KeyA', 'ArrowLeft')) state.buildTarget.x += sp;
+    if (down('KeyD', 'ArrowRight')) state.buildTarget.x -= sp;
+    look.copy(state.buildTarget);
+    want.copy(look).add(new THREE.Vector3(0, 70, -38));
+  } else if (state.cam === 'top') {
+    look.set(state.pos.x, 0, state.pos.z);
+    want.copy(look).add(new THREE.Vector3(0, 48, -26));
+  } else {
+    const c = TUNING[state.vehicle].cam;
+    const back = new THREE.Vector3(Math.sin(state.heading), 0, Math.cos(state.heading)).multiplyScalar(-c.dist);
+    want.set(state.pos.x, c.height + state.y * 0.6, state.pos.z).add(back);
+    look.set(state.pos.x, 1.2 + state.y, state.pos.z).addScaledVector(fwd, 4);
+  }
+  const k = 1 - Math.exp(-6 * dt);
+  camPos.lerp(want, k); camLook.lerp(look, k);
+  camera.position.copy(camPos); camera.lookAt(camLook);
+  const focus = state.mode === 'build' ? state.buildTarget : state.pos;
+  sun.position.set(focus.x + 40, 60, focus.z + 25); sun.target.position.set(focus.x, 0, focus.z);
+}
+
+// ---------- HUD ----------
+const sSpd = document.getElementById('s-spd'), sMoney = document.getElementById('s-money'), sPop = document.getElementById('s-pop');
+const homes = () => houses.filter(h => !h.tree).length;
+function updateHud(vf) {
+  sSpd.textContent = `${Math.round(Math.abs(vf) * 3.6)} km/h`;
+  sMoney.textContent = `${Math.floor(state.money).toLocaleString('ja-JP')} 円`;
+  sPop.textContent = `${homes() * TUNING.residentsPerHouse} 人`;
+}
+
+// ---------- ループ ----------
+const clock = new THREE.Clock();
+let running = false;
+function frame() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  let vf = 0;
+  if (running) {
+    if (state.mode === 'drive') vf = updateDrive(dt);
+    state.money += homes() * TUNING.rentPerHouse * dt;
+  }
+  updateTrain(dt);
+  updateCamera(dt);
+  updateHud(vf);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+player.position.copy(state.pos);
+camPos.set(state.pos.x, 6, state.pos.z - 10); camLook.copy(state.pos);
+frame();
+
+const startEl = document.getElementById('start');
+function start() { startEl.hidden = true; running = true; clock.getDelta(); renderer.domElement.focus?.(); }
+startEl.addEventListener('click', start);
+startEl.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') start(); });
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+window.__game = { state, TUNING, houses };
+</script>
+<script>
+  // three.js が読み込めなかったときだけ表示する
+  setTimeout(() => { if (!window.__game) { const e = document.getElementById('err'); e.textContent = 'three.js を読み込めませんでした。ネットワークを確認してページを再読み込みしてください。'; e.hidden = false; } }, 8000);
+</script>
