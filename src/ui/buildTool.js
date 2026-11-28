@@ -1,5 +1,5 @@
 import * as THREE from '../three.js';
-import { TILE, TOOLS, BRIDGE_EXTRA } from '../config.js';
+import { TILE, TOOLS, BRIDGE_EXTRA, yen } from '../config.js';
 import { removeTree } from '../world/terrain.js';
 
 // 建てるモード。マスをクリック・ドラッグして道路や建物を置く
@@ -35,7 +35,7 @@ export class BuildTool {
     const c = this.ctx.grid.center(t), check = this.check(t);
     this.cursor.position.set(c.x, (t.rail && t.rail.y > 0 ? t.rail.y : 0) + 0.15, c.z);
     this.cursor.material.color.set(check.ok ? '#2f8f4e' : '#e2572b');
-    this.ctx.hud.hoverInfo?.(check.ok ? `${check.cost}円` : check.reason);
+    this.ctx.hud.hoverInfo?.(check.ok ? (check.cost ? yen(check.cost) : '') : check.reason);
     if (!apply) return;
     if (!LINE_TOOLS.includes(this.tool)) { if (this.last !== t) this.applyOne(t, true); this.last = t; this.painting = false; return; }
     // ドラッグで線を引く（前のマスとの間も埋める）
@@ -67,13 +67,14 @@ export class BuildTool {
         break;
       }
       case 'zone': if (t.zone) return no('もう住宅地'); if (!land || t.building) return no('ここは塗れない'); break;
-      case 'bulldoze': if (!t.building && !t.rail && !t.road && !t.zone) return no('消すものがない'); break;
+      case 'bulldoze': if (!t.building && !t.rail && !t.road && !t.zone && !t.hunter) return no('消すものがない'); break;
+      case 'hunter': if (t.hunter) return no('もうハンターがいる'); if (t.water || t.building) return no('ここには置けない'); break;
       default:
         if (!land) return no('空き地に建てる');
         if (tool === 'station' && !this.ctx.grid.railDirs(t).length) return no('線路の隣に建てる');
         if (NEEDS_ROAD.includes(tool) && !this.ctx.grid.roadDirs(t).length) return no('道路の隣に建てる');
     }
-    if (this.ctx.economy.money < cost) return no('お金が足りない');
+    if (this.ctx.economy.budget < cost) return no('町の予算が足りない');
     return { ok: true, cost };
   }
   applyOne(t, loud) {
@@ -81,9 +82,9 @@ export class BuildTool {
     const res = this.check(t);
     if (!res.ok) { if (loud) this.ctx.hud.toast(res.reason, 1200); return; }
     const { grid, buildings, economy } = this.ctx;
-    economy.money -= res.cost;
+    economy.budget -= res.cost;
     const tool = this.tool;
-    if (tool !== 'subway' && tool !== 'zone' && tool !== 'bulldoze') removeTree(t);
+    if (!['subway', 'zone', 'bulldoze', 'hunter'].includes(tool)) removeTree(t);
     switch (tool) {
       case 'road': t.road = true; t.zone = false; grid.markDirty('road', 'zone'); break;
       case 'rail': case 'elevated': case 'subway':
@@ -91,8 +92,10 @@ export class BuildTool {
         if (tool !== 'subway') t.zone = false;
         grid.markDirty('rail', 'road', 'zone', 'stations'); break;
       case 'zone': t.zone = true; grid.markDirty('zone'); break;
+      case 'hunter': this.ctx.events.addHunter(t); this.ctx.hud.toast('ハンターを配置した（1日 30万円）', 1500); break;
       case 'bulldoze':
-        if (t.building) buildings.remove(t);
+        if (t.hunter) this.ctx.events.removeHunter(t);
+        else if (t.building) buildings.remove(t);
         else if (t.rail) { t.rail = null; grid.markDirty('rail', 'road', 'stations'); }
         else if (t.road) { t.road = false; grid.markDirty('road'); }
         else { t.zone = false; grid.markDirty('zone'); }

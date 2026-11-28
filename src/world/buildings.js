@@ -2,7 +2,7 @@ import * as THREE from '../three.js';
 import { TILE } from '../config.js';
 import { DX, DZ } from './grid.js';
 import { facade, signTex, stripeTex } from './textures.js';
-import { mat, box, lampMat, glassMat } from '../models.js';
+import { mat, box, lampMat, glassMat, makeBike, makeMoto, makeCar } from '../models.js';
 import { removeTree } from './terrain.js';
 
 // 建物の種類。residents は住める人数、half は当たり判定の半分の幅
@@ -11,11 +11,14 @@ export const BTYPES = {
   apartment:  { name: 'マンション',     residents: 28,  half: 2.6 },
   tower:      { name: '高層マンション', residents: 110, half: 2.7 },
   station:    { name: '駅',             residents: 0,   half: 1.2 },
-  power:      { name: '発電所',         residents: 0,   half: 2.8, upkeep: 4 },
+  power:      { name: '発電所',         residents: 0,   half: 2.8 },
   restaurant: { name: '食堂',           residents: 0,   half: 2.5 },
-  police:     { name: '交番',           residents: 0,   half: 2.0, upkeep: 1.5 },
-  bus:        { name: 'バス会社',       residents: 0,   half: 2.8, upkeep: 1 },
-  lab:        { name: '研究所',         residents: 0,   half: 2.7, upkeep: 3 },
+  police:     { name: '交番',           residents: 0,   half: 2.0 },
+  bus:        { name: 'バス会社',       residents: 0,   half: 2.8 },
+  lab:        { name: '研究所',         residents: 0,   half: 2.7 },
+  bikeshop:   { name: '自転車屋',       residents: 0,   half: 2.3, shop: true },
+  motoshop:   { name: 'バイク屋',       residents: 0,   half: 2.5, shop: true },
+  dealer:     { name: '車屋',           residents: 0,   half: 2.7, shop: true },
 };
 
 // 夜に光る窓の材質は「電気あり」「電気なし」の2つを持ち、停電したら切り替える
@@ -140,6 +143,29 @@ const BUILDERS = {
     dome.position.set(-0.8, 4, -0.4); dome.castShadow = true; g.add(dome);
     const vent = box(0.6, 1.6, 0.6, lampMat('#6cff7a', 1.5), 1.6, 4.8, -1.2); vent.userData.pulse = true; g.add(vent);
     g.add(sign('研究所', '#2f4858', 2.6, 0.7, 0, 3.4, 2.32));
+    return g;
+  },
+  bikeshop() {
+    const g = new THREE.Group();
+    g.add(walls(4.6, 3.4, 4.0, { floors: 1, cols: 3, wall: '#e9f0e6', glass: '#2b3d36', seed: 9, lit: 1 }, '#2a9d8f', 0, -0.6));
+    g.add(box(4.8, 0.2, 1.4, mat('#2a9d8f'), 0, 3.0, 2.0));
+    g.add(sign('自転車', '#2a9d8f', 2.4, 0.7, 0, 3.7, 1.42));
+    for (const x of [-1.4, 0, 1.4]) { const b = makeBike(); b.userData.rider.visible = false; b.position.set(x, 0, 2.2); b.rotation.y = Math.PI / 2; g.add(b); }
+    return g;
+  },
+  motoshop() {
+    const g = new THREE.Group();
+    g.add(walls(5.2, 3.8, 4.0, { floors: 1, cols: 3, wall: '#d9d9d9', glass: '#1f262d', seed: 10, lit: 1 }, '#c0392b', 0, -0.6));
+    g.add(sign('バイク', '#c0392b', 2.4, 0.7, 0, 3.4, 1.42));
+    for (const x of [-1.3, 1.3]) { const b = makeMoto(); b.userData.rider.visible = false; b.position.set(x, 0, 2.2); b.rotation.y = Math.PI / 2; g.add(b); }
+    return g;
+  },
+  dealer() {
+    const g = new THREE.Group();
+    g.add(walls(5.6, 4.4, 3.4, { floors: 1, cols: 3, wall: '#eef1f4', glass: '#36536b', frame: '#c5ccd3', style: 'glass', seed: 11, lit: 1 }, '#4d5b68', 0, -1.2));
+    g.add(sign('車屋', '#2f4858', 2.4, 0.7, 0, 3.8, 0.52));
+    const c = makeCar('#3d7dd8'); c.scale.setScalar(0.75); c.position.set(-1.4, 0, 1.6); c.rotation.y = 0.9; g.add(c);
+    const k = makeCar('#d9d0b0'); k.scale.setScalar(0.65); k.position.set(1.6, 0, 1.7); k.rotation.y = -0.9; g.add(k);
     return g;
   },
 };

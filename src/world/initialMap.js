@@ -14,6 +14,10 @@ export function layoutInitialMap(grid) {
   }
 }
 export function populateInitialMap(grid, buildings, stationName) {
+  // 乗り物を売っている店（ここに行かないと買えない）
+  for (const [type, i, j] of [['bikeshop', 19, 21], ['motoshop', 10, 26], ['dealer', 27, 19]]) {
+    const t = grid.get(i, j); t.zone = false; buildings.place(t, type);
+  }
   buildings.place(grid.get(14, 10), 'station', { name: stationName() });
   buildings.place(grid.get(22, 38), 'station', { name: stationName() });
   // 道路沿いに家を少し

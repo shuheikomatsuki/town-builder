@@ -1,5 +1,5 @@
 import * as THREE from '../three.js';
-import { VEHICLES } from '../config.js';
+import { VEHICLES, STEER_RAMP } from '../config.js';
 import { BTYPES } from '../world/buildings.js';
 import { makePerson, makeBike, makeMoto, makeCar, animatePerson } from '../models.js';
 
@@ -10,11 +10,12 @@ export class Player {
   constructor(scene, grid, input) {
     this.grid = grid; this.input = input;
     this.root = new THREE.Group(); scene.add(this.root);
-    this.models = { walk: makePerson({ shirt: '#f4a259' }), bike: makeBike(), moto: makeMoto(), car: makeCar('#3d7dd8') };
+    this.models = { walk: makePerson({ shirt: '#f4a259' }), bike: makeBike(), moto: makeMoto(), kei: makeCar(VEHICLES.kei.color), car: makeCar(VEHICLES.car.color) };
+    this.models.kei.scale.set(0.92, 1.05, 0.88);
     for (const m of Object.values(this.models)) { m.visible = false; this.root.add(m); }
     this.owned = new Set(['walk']);
     this.pos = new THREE.Vector3(); this.vel = new THREE.Vector3();
-    this.heading = 0; this.y = 0; this.vy = 0; this.spin = 0; this.steer = 0;
+    this.heading = 0; this.y = 0; this.vy = 0; this.spin = 0; this.steer = 0; this.steerIn = 0;
     this.vf = 0; this.latAcc = 0; this.longAcc = 0; this.roll = 0; this.pitch = 0; this.walkPhase = 0;
     this.lastSafe = new THREE.Vector3(); this.safeTimer = 0; this.bumpCd = 0;
     this.light = new THREE.SpotLight('#fff1c8', 0, 60, 0.55, 0.5, 1.2);
@@ -40,7 +41,11 @@ export class Player {
     const tile = this.grid.at(this.pos.x, this.pos.z);
     const onGrass = tile && !tile.road;
     const throttle = I.down('KeyW', 'ArrowUp'), brake = I.down('KeyS', 'ArrowDown');
-    const steerIn = (I.down('KeyA', 'ArrowLeft') ? 1 : 0) - (I.down('KeyD', 'ArrowRight') ? 1 : 0);
+    // キーを押した瞬間に最大まで切らず、少しずつハンドルを切る（戻すときは速め）
+    const steerRaw = (I.down('KeyA', 'ArrowLeft') ? 1 : 0) - (I.down('KeyD', 'ArrowRight') ? 1 : 0);
+    const ramp = (steerRaw === 0 || Math.sign(steerRaw) !== Math.sign(this.steerIn) ? 2 : 1) * STEER_RAMP;
+    this.steerIn += Math.sign(steerRaw - this.steerIn) * Math.min(Math.abs(steerRaw - this.steerIn), ramp * dt);
+    const steerIn = this.steerIn;
     const prevVf = vf;
     let yawRate = 0;
 
@@ -59,10 +64,10 @@ export class Player {
         vf -= Math.sign(vf) * Math.min(Math.abs(vf), (0.25 + 0.0022 * vf * vf + (onGrass ? 1.2 : 0)) * dt);
         if (vf > max) vf += (max - vf) * Math.min(1, 2 * dt);
         const steerTarget = steerIn * T.steerMax / (1 + vf * vf / T.steerK);
-        this.steer += (steerTarget - this.steer) * Math.min(1, 6 * dt);
+        this.steer += (steerTarget - this.steer) * Math.min(1, 5 * dt);
         yawRate = vf * Math.tan(this.steer) / T.wheelbase;
         let grip = T.grip;
-        if (this.vehicle === 'car' && I.down('Space')) { grip = 1.1; yawRate *= 1.5; vf *= Math.exp(-0.5 * dt); }
+        if ((this.vehicle === 'car' || this.vehicle === 'kei') && I.down('Space')) { grip = 1.1; yawRate *= 1.5; vf *= Math.exp(-0.5 * dt); }
         vl *= Math.exp(-grip * dt);
       }
       this.vel.copy(fwd).multiplyScalar(vf).addScaledVector(left, vl);

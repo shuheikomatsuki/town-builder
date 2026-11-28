@@ -1,5 +1,5 @@
 <meta charset="utf-8">
-<title>town-builder 試作 02</title>
+<title>town-builder 試作 03</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap">
 <style>
@@ -33,10 +33,25 @@ button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 #stats dd.neg { color: var(--bad); }
 #topright {
   position: fixed; z-index: 2; top: calc(12px + env(safe-area-inset-top, 0px)); right: calc(12px + env(safe-area-inset-right, 0px));
-  display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; max-width: 60vw;
+  display: flex; flex-direction: column; gap: 8px; align-items: flex-end; max-width: 60vw;
 }
+#topright .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 #topright .hud { position: static; padding: 8px 12px; }
 #mode { font-weight: 900; }
+#minimap { display: block; width: 190px; height: 190px; max-width: 190px; border-radius: 10px; border: 2px solid var(--panel); box-shadow: 0 2px 10px rgba(31, 42, 51, 0.2); }
+#bigmap { position: fixed; inset: 0; z-index: 6; background: rgba(11, 21, 48, 0.7); display: grid; place-items: center; align-content: center; gap: 8px; padding: 16px; }
+#bigmap canvas { width: min(84vh, calc(100vw - 32px)); height: auto; aspect-ratio: 1; border-radius: 12px; }
+#bigmap p { margin: 0; color: #fff; font-weight: 700; }
+#prompt { left: 50%; bottom: calc(150px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); font-weight: 700; padding: 8px 14px; }
+#say { left: 50%; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); padding: 12px 16px; }
+#say b { display: block; font-size: 13px; color: var(--accent); }
+#say p { margin: 2px 0 0; font-size: 16px; font-weight: 700; line-height: 1.6; }
+#daycard { right: calc(12px + env(safe-area-inset-right, 0px)); bottom: calc(96px + env(safe-area-inset-bottom, 0px)); min-width: 240px; }
+#daycard h3 { margin: 0 0 6px; font-size: 15px; }
+#daycard dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; margin: 0; font-variant-numeric: tabular-nums; }
+#daycard dd { margin: 0; text-align: right; font-weight: 700; color: var(--good); }
+#daycard dd.neg { color: var(--bad); }
+#daycard .sum { border-top: 1px solid var(--line); padding-top: 4px; font-weight: 900; }
 #mode.build { background: var(--accent); color: #fff; border-color: var(--accent); }
 #topright button.hud { font-weight: 700; }
 #help {
@@ -76,7 +91,7 @@ kbd {
 }
 #toast.show { opacity: 1; }
 #log {
-  position: fixed; z-index: 2; left: calc(12px + env(safe-area-inset-left, 0px)); top: 190px; margin: 0; padding: 0; list-style: none;
+  position: fixed; z-index: 2; left: calc(12px + env(safe-area-inset-left, 0px)); top: 225px; max-width: 360px; margin: 0; padding: 0; list-style: none;
   font-size: 13px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.6); display: grid; gap: 2px;
 }
 #log li { transition: opacity 1s; }
@@ -99,45 +114,55 @@ kbd {
 #start ul { margin: 0 0 12px; padding-left: 1.2em; line-height: 1.7; font-size: 14px; }
 #start .go { text-align: center; color: var(--accent); font-weight: 900; margin: 0; }
 #err { position: fixed; inset: auto 12px 50% 12px; z-index: 6; color: #fff; font-weight: 700; text-align: center; }
-@media (max-width: 640px) { #log { display: none; } #banner { margin-top: 150px; } }
+@media (max-width: 640px) { #log { display: none; } #banner { margin-top: 150px; } #minimap { width: 120px; height: 120px; } }
 @media (prefers-reduced-motion: reduce) { #toast, #log li { transition: none; } }
 </style>
 
 <div id="start" role="button" tabindex="0" aria-label="クリックしてスタート">
   <div>
-    <h1>town-builder 試作 02</h1>
-    <p>最初は歩きと所持金だけ。乗り物を買って、街を育てて、起きる事件に対処する試作です。</p>
+    <h1>town-builder 試作 03</h1>
+    <p>所持金3万円、徒歩から始まります。事件を解決したり住人の頼みを聞いたりして稼ぎ、お店で乗り物を買いましょう。</p>
     <ul>
-      <li><kbd>V</kbd> 乗り物屋（自転車 → バイク → 車）</li>
-      <li><kbd>B</kbd> 建てるモード（道路・線路・高架・地下鉄・住宅地・駅・発電所 など）</li>
-      <li>住宅地は塗るだけ。家は勝手に建ち、電気と駅があるとマンションに育つ</li>
-      <li><kbd>T</kbd> 時間を速くする（夜を見たいとき）</li>
+      <li>事件は「通報」で知らされます。地図の赤い円のあたりを探し、<b>!</b> の住人に <kbd>E</kbd> で聞き込み</li>
+      <li>自転車屋・バイク屋・車屋は地図に出ています。店の前で <kbd>E</kbd></li>
+      <li>熊は人を襲います。<kbd>B</kbd> の建てるモードでハンターを置いておくと撃ってくれます</li>
+      <li>町の予算で道路や駅を建てます。税金は毎日 0時にまとめて入ります（1日 = 1か月）</li>
     </ul>
     <p class="go">クリックしてスタート</p>
   </div>
 </div>
 
 <dl id="stats" class="hud">
-  <dt>時刻</dt><dd id="s-clock">--:--</dd>
-  <dt>お金</dt><dd id="s-money">0 円</dd>
-  <dt>収支</dt><dd id="s-rate">0 円/分</dd>
+  <dt>日時</dt><dd id="s-clock">--:--</dd>
+  <dt>所持金</dt><dd id="s-cash">0 円</dd>
+  <dt>町の予算</dt><dd id="s-budget">0 円</dd>
+  <dt>今日の収支</dt><dd id="s-today">0 円</dd>
   <dt>住人</dt><dd id="s-pop">0 人</dd>
   <dt>電気</dt><dd id="s-power">なし</dd>
   <dt>乗り物</dt><dd id="s-veh">徒歩</dd>
   <dt>速度</dt><dd id="s-spd">0 km/h</dd>
 </dl>
 <div id="topright">
-  <div id="mode" class="hud">走るモード</div>
-  <button id="btn-shop" class="hud" type="button">乗り物屋 V</button>
-  <button id="btn-build" class="hud" type="button">建てる B</button>
+  <div class="row">
+    <div id="mode" class="hud">走るモード</div>
+    <button id="btn-map" class="hud" type="button">地図 M</button>
+    <button id="btn-build" class="hud" type="button">建てる B</button>
+  </div>
+  <canvas id="minimap" width="190" height="190" aria-label="地図"></canvas>
 </div>
+<div id="bigmap" hidden><canvas id="bigmap-canvas" width="720" height="720" aria-label="町全体の地図"></canvas><p>地図の上が北。クリックか M で閉じる</p></div>
+<div id="prompt" class="hud" hidden></div>
+<div id="say" class="hud" hidden><b id="say-name"></b><p id="say-text"></p></div>
+<div id="daycard" class="hud" hidden><h3></h3><dl></dl></div>
 <ul id="log" aria-live="polite"></ul>
 <div id="banner" hidden></div>
 <div id="help" class="hud">
   <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動</span>
   <span><kbd>Shift</kbd> 走る（徒歩）</span>
   <span><kbd>Space</kbd> ドリフト（車）</span>
-  <span><kbd>1</kbd>〜<kbd>4</kbd> 乗り物を替える</span>
+  <span><kbd>E</kbd> 話す・店に入る</span>
+  <span><kbd>1</kbd>〜<kbd>5</kbd> 乗り物を替える</span>
+  <span><kbd>M</kbd> 地図</span>
   <span><kbd>C</kbd> カメラ</span>
   <span><kbd>T</kbd> 時間の速さ</span>
   <span><kbd>R</kbd> 最初の場所へ</span>
@@ -147,10 +172,10 @@ kbd {
   <div id="toolbar-info"><span id="tool-hint"></span><span id="hover"></span><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動　<kbd>Q</kbd><kbd>E</kbd> 回転　ホイールで拡大縮小</span></div>
 </div>
 <div id="shop" class="hud" hidden>
-  <h2>乗り物屋</h2>
-  <p>街が大きくなるほど、大きな乗り物が売り出されます。</p>
+  <h2 id="shop-title">お店</h2>
+  <p>所持金で買えます。買った乗り物は 1〜5 キーでいつでも乗り換えられます。</p>
   <div id="shop-list"></div>
-  <button id="shop-close" type="button">閉じる（Esc）</button>
+  <button id="shop-close" type="button">店を出る（E / Esc）</button>
 </div>
 <div id="toast"></div>
 <div id="err" hidden></div>
